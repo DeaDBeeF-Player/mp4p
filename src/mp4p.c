@@ -6,7 +6,7 @@
 static __thread int _dbg_indent = 0;
 
 static mp4p_atom_t *
-_atom_load (mp4p_atom_t *parent_atom, mp4p_file_callbacks_t *fp);
+_atom_load (mp4p_atom_t *parent_atom, mp4p_file_callbacks_t *fp, uint32_t flags);
 
 void
 mp4p_atom_free (mp4p_atom_t *atom) {
@@ -60,11 +60,11 @@ _dbg_print_atom (mp4p_atom_t *atom) {
 }
 
 static int
-_load_subatoms (mp4p_atom_t *atom, mp4p_file_callbacks_t *fp) {
+_load_subatoms (mp4p_atom_t *atom, mp4p_file_callbacks_t *fp, uint32_t flags) {
     _dbg_indent += 4;
     mp4p_atom_t *tail = NULL;
     while (fp->tell (fp) < atom->pos + atom->size) {
-        mp4p_atom_t *c = _atom_load (atom, fp);
+        mp4p_atom_t *c = _atom_load (atom, fp, flags);
         if (!c) {
 // FIXME: add proper error reporting
 //            fprintf (stderr, "Failed to read child atom\n");
@@ -94,7 +94,7 @@ _load_fourcc_atom (mp4p_atom_t *atom, const char *expected, mp4p_file_callbacks_
     if (_str_type_compare(fourcc, expected)) {
         return -1;
     }
-    return _load_subatoms (atom, fp);
+    return _load_subatoms (atom, fp, flags);
 }
 #endif
 
@@ -142,7 +142,7 @@ _read_uint32 (mp4p_file_callbacks_t *fp, uint32_t *value) {
     ATOM_DEF_INNER(atomname,headersize)\
     if (!res) {\
         atom->write_data_before_subatoms = 1;\
-        res = _load_subatoms(atom, fp);\
+        res = _load_subatoms(atom, fp, flags);\
     }\
 }
 
@@ -150,7 +150,7 @@ _read_uint32 (mp4p_file_callbacks_t *fp, uint32_t *value) {
     ATOM_DEF_INNER(atomname,headersize)\
     if (!res) {\
         atom->write_data_before_subatoms = 1;\
-        res = _load_subatoms(atom, fp);\
+        res = _load_subatoms(atom, fp, flags);\
         uint32_t count = mp4p_atom_subatom_count (atom);\
         if (atom_data->number_of_entries != count) {\
             atom_data->number_of_entries = count;\
@@ -207,12 +207,18 @@ mp4p_atom_subatom_count (mp4p_atom_t *atom) {
 /// @return The function may return -1 on parser failures,
 /// but this should not be considered a critical failure.
 int
-mp4p_atom_init (mp4p_atom_t *parent_atom, mp4p_atom_t *atom, mp4p_file_callbacks_t *fp) {
+mp4p_atom_init (mp4p_atom_t *parent_atom, mp4p_atom_t *atom, mp4p_file_callbacks_t *fp, uint32_t flags) {
     int res = 0;
+
+    // Tags, chapters and other metadata are not needed for playback, skip them without loading into memory.
+    // This avoids allocating large items like cover art.
+    if ((flags & MP4P_OPEN_PLAYBACK_ONLY) && !mp4p_atom_type_compare (atom, "udta")) {
+        return 0;
+    }
 
     for (int i = 0; container_atoms[i]; i++) {
         if (!mp4p_atom_type_compare (atom, container_atoms[i])) {
-            return _load_subatoms(atom, fp);
+            return _load_subatoms(atom, fp, flags);
         }
     }
 
@@ -279,8 +285,8 @@ mp4p_atom_init (mp4p_atom_t *parent_atom, mp4p_atom_t *atom, mp4p_file_callbacks
                 return -1;
             }
         }
-        // don't load large atoms into RAM
-        if (atom->size > 2*1024*1024) {
+        // don't load large atoms into RAM, and don't load unknown atoms at all when only playing
+        if ((flags & MP4P_OPEN_PLAYBACK_ONLY) || atom->size > 2*1024*1024) {
             return 0;
         }
         atom->data = malloc (atom->size - 8);
@@ -301,7 +307,7 @@ error:
 }
 
 static mp4p_atom_t *
-_atom_load (mp4p_atom_t *parent_atom, mp4p_file_callbacks_t *fp) {
+_atom_load (mp4p_atom_t *parent_atom, mp4p_file_callbacks_t *fp, uint32_t flags) {
     size_t fpos = fp->tell (fp);
 
     mp4p_atom_t *atom = calloc (1, sizeof (mp4p_atom_t));
@@ -316,7 +322,7 @@ _atom_load (mp4p_atom_t *parent_atom, mp4p_file_callbacks_t *fp) {
         goto error;
     }
 
-    if (mp4p_atom_init (parent_atom, atom, fp) < 0) {
+    if (mp4p_atom_init (parent_atom, atom, fp, flags) < 0) {
         goto error;
     }
 
@@ -334,11 +340,16 @@ success:
 
 mp4p_atom_t *
 mp4p_open (mp4p_file_callbacks_t *callbacks) {
+    return mp4p_open_ex (callbacks, 0);
+}
+
+mp4p_atom_t *
+mp4p_open_ex (mp4p_file_callbacks_t *callbacks, uint32_t flags) {
     mp4p_atom_t *head = NULL;
     mp4p_atom_t *tail = NULL;
 
     for (;;) {
-        mp4p_atom_t *atom = _atom_load (NULL, callbacks);
+        mp4p_atom_t *atom = _atom_load (NULL, callbacks, flags);
         if (!atom) {
             break;
         }

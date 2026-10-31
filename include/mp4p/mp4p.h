@@ -39,6 +39,13 @@ mp4p_atom_free_list (mp4p_atom_t *atom);
 mp4p_atom_t *
 mp4p_open (mp4p_file_callbacks_t *callbacks);
 
+/// Skip loading everything that's not needed for playback: `udta` (tags, chapters, cover art),
+/// and atoms which the parser doesn't have a dedicated reader for. Not suitable for tag editing.
+#define MP4P_OPEN_PLAYBACK_ONLY (1 << 0)
+
+mp4p_atom_t *
+mp4p_open_ex (mp4p_file_callbacks_t *callbacks, uint32_t flags);
+
 mp4p_atom_t *
 mp4p_atom_find (mp4p_atom_t *root, const char *path);
 
