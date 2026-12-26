@@ -11,6 +11,9 @@ typedef void (*mp4p_atom_data_free_func_t) (void *atom_data);
 
 typedef struct mp4p_atom_s {
     uint64_t pos;
+
+    /// The last atom of a loaded file can have the size 0, when it reaches to the end of the file,
+    /// or 1, when it has a 64-bit size, which is not supported. Such files must not be passed to `mp4p_update_metadata`.
     uint32_t size;
     char type[4];
     void *data;

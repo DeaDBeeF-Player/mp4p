@@ -367,4 +367,136 @@ mp4p_atom_t *createFakeMP4File (void) {
     XCTAssertEqual (startsample, 600000);
 }
 
+#pragma mark - Files in memory
+
+typedef struct {
+    const uint8_t *bytes;
+    off_t length;
+    off_t pos;
+    int reads_left; // reading fails after that, so that an endless loop ends
+} memory_file_t;
+
+static ssize_t
+_memory_read (mp4p_file_callbacks_t *stream, void *ptr, size_t size) {
+    memory_file_t *file = stream->ptrhandle;
+    if (file->reads_left-- <= 0 || file->pos >= file->length) {
+        return 0;
+    }
+    size_t available = (size_t)(file->length - file->pos);
+    if (size > available) {
+        size = available;
+    }
+    memcpy (ptr, file->bytes + file->pos, size);
+    file->pos += size;
+    return size;
+}
+
+static off_t
+_memory_seek (mp4p_file_callbacks_t *stream, off_t offset, int whence) {
+    memory_file_t *file = stream->ptrhandle;
+    file->pos = offset + (whence == SEEK_CUR ? file->pos : whence == SEEK_END ? file->length : 0);
+    return file->pos;
+}
+
+static off_t
+_memory_tell (mp4p_file_callbacks_t *stream) {
+    memory_file_t *file = stream->ptrhandle;
+    return file->pos;
+}
+
+static NSData *
+_atom_with_size (uint32_t size, const char *type, NSData *content) {
+    uint8_t header[8] = { size >> 24, (size >> 16) & 0xff, (size >> 8) & 0xff, size & 0xff };
+    memcpy (header + 4, type, 4);
+    NSMutableData *data = [NSMutableData dataWithBytes:header length:8];
+    [data appendData:content];
+    return data;
+}
+
+static NSData *
+_atom (const char *type, NSData *content) {
+    return _atom_with_size ((uint32_t)content.length + 8, type, content);
+}
+
+static NSData *
+_join (NSArray<NSData *> *parts) {
+    NSMutableData *data = [NSMutableData new];
+    for (NSData *part in parts) {
+        [data appendData:part];
+    }
+    return data;
+}
+
+static mp4p_atom_t *
+_open (NSData *data) {
+    memory_file_t file = { .bytes = data.bytes, .length = data.length, .reads_left = 1000 };
+    mp4p_file_callbacks_t callbacks = {
+        .ptrhandle = &file,
+        .read = _memory_read,
+        .seek = _memory_seek,
+        .tell = _memory_tell,
+    };
+    return mp4p_open (&callbacks);
+}
+
+/// The types and sizes of the atoms, like "ftyp:16 moov:100(mvhd:92)"
+static NSString *
+_description (mp4p_atom_t *atoms) {
+    NSMutableArray<NSString *> *items = [NSMutableArray new];
+    for (mp4p_atom_t *atom = atoms; atom && items.count < 20; atom = atom->next) {
+        NSString *subatoms = atom->subatoms ? [NSString stringWithFormat:@"(%@)", _description (atom->subatoms)] : @"";
+        [items addObject:[NSString stringWithFormat:@"%.4s:%u%@", atom->type, atom->size, subatoms]];
+    }
+    return [items componentsJoinedByString:@" "];
+}
+
+- (void)test_open_lastAtomReachesToEndOfFile_isLoadedOnceWithSizeZero {
+    NSData *ftyp = _atom ("ftyp", [NSMutableData dataWithLength:8]);
+    NSData *moov = _atom ("moov", _atom ("test", [NSMutableData dataWithLength:4]));
+    NSData *audio = [@"0000testaudiodata" dataUsingEncoding:NSASCIIStringEncoding];
+
+    mp4p_atom_t *atoms = _open (_join (@[ftyp, moov, _atom_with_size (0, "mdat", audio)]));
+    XCTAssertEqualObjects (_description (atoms), @"ftyp:16 moov:20(test:12) mdat:0");
+    mp4p_atom_free_list (atoms);
+
+    // also without content, and of a type which is otherwise loaded into memory
+    atoms = _open (_join (@[ftyp, moov, _atom_with_size (0, "mdat", [NSData new])]));
+    XCTAssertEqualObjects (_description (atoms), @"ftyp:16 moov:20(test:12) mdat:0");
+    mp4p_atom_free_list (atoms);
+
+    atoms = _open (_join (@[ftyp, moov, _atom_with_size (0, "test", audio)]));
+    XCTAssertEqualObjects (_description (atoms), @"ftyp:16 moov:20(test:12) test:0");
+    mp4p_atom_free_list (atoms);
+}
+
+- (void)test_open_lastAtomHas64BitSize_isLoadedOnceWithSizeOne {
+    NSData *ftyp = _atom ("ftyp", [NSMutableData dataWithLength:8]);
+    NSData *content = [@"\0\0\0\0\0\0\0\x20" "atoms like this" dataUsingEncoding:NSASCIIStringEncoding];
+    mp4p_atom_t *atoms = _open (_join (@[ftyp, _atom_with_size (1, "mdat", content)]));
+    XCTAssertEqualObjects (_description (atoms), @"ftyp:16 mdat:1");
+    mp4p_atom_free_list (atoms);
+}
+
+- (void)test_open_atomSizeIsSmallerThanItsHeader_loadingEndsThere {
+    NSData *ftyp = _atom ("ftyp", [NSMutableData dataWithLength:8]);
+    for (uint32_t size = 2; size < 8; size++) {
+        mp4p_atom_t *atoms = _open (_join (@[ftyp, _atom_with_size (size, "test", [NSMutableData dataWithLength:20])]));
+        XCTAssertEqualObjects (_description (atoms), @"ftyp:16", @"%u", size);
+        mp4p_atom_free_list (atoms);
+    }
+}
+
+- (void)test_open_subatomSizeIsSmallerThanItsHeader_nextAtomOfParentIsLoaded {
+    NSData *mdat = _atom ("mdat", [NSMutableData dataWithLength:4]);
+    NSData *first = _atom ("test", [NSMutableData dataWithLength:4]);
+    for (uint32_t size = 0; size < 8; size++) {
+        for (NSString *type in @[@"test", @"stsz", @"mdat"]) {
+            NSData *child = _atom_with_size (size, type.UTF8String, [NSMutableData dataWithLength:20]);
+            mp4p_atom_t *atoms = _open (_join (@[_atom ("moov", _join (@[first, child])), mdat]));
+            XCTAssertEqualObjects (_description (atoms), @"moov:48(test:12) mdat:12", @"%u %@", size, type);
+            mp4p_atom_free_list (atoms);
+        }
+    }
+}
+
 @end

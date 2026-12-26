@@ -322,6 +322,15 @@ _atom_load (mp4p_atom_t *parent_atom, mp4p_file_callbacks_t *fp, uint32_t flags)
         goto error;
     }
 
+    if (atom->size < 8) {
+        // Only an atom at the top of the file can reach to its end (0). A 64-bit size (1) is not supported.
+        // Both can be recognized by the size. The content is not loaded.
+        if (parent_atom || atom->size > 1 || mp4p_atom_type_invalid (atom)) {
+            goto error;
+        }
+        goto success;
+    }
+
     if (mp4p_atom_init (parent_atom, atom, fp, flags) < 0) {
         goto error;
     }
@@ -360,6 +369,10 @@ mp4p_open_ex (mp4p_file_callbacks_t *callbacks, uint32_t flags) {
         else {
             tail->next = atom;
             tail = atom;
+        }
+
+        if (atom->size < 8) {
+            break; // the position of the next atom is unknown, or there is none
         }
     }
 
