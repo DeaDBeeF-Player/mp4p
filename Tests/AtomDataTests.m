@@ -228,7 +228,7 @@
     };
     mp4p_stsz_t data = {
         .ch.version_flags = 0xaabbccdd,
-        .sample_size = 0x13243546,
+        .sample_size = 0, // the samples have different sizes
         .number_of_entries = 3,
         .entries = entries,
     };
@@ -243,7 +243,26 @@
     XCTAssert(!res);
 
     XCTAssert(!memcmp (dataread, &data, 8));
-    XCTAssert(!memcmp (dataread->entries, data.entries, 3*8));
+    XCTAssert(!memcmp (dataread->entries, data.entries, 3*sizeof (mp4p_stsz_entry_t)));
+
+    mp4p_stsz_atomdata_free (dataread);
+}
+
+- (void)test_stszReadWrite_OneSizeForAllSamples_NumberIsKeptWithoutEntries {
+    const uint8_t bytes[] = { 0, 0, 0, 0, 0, 0, 0x01, 0x02, 0x80, 0, 0, 0x03 };
+    uint8_t buffer[sizeof (bytes)];
+    memcpy (buffer, bytes, sizeof (bytes));
+
+    mp4p_stsz_t *dataread = calloc (1, sizeof (mp4p_stsz_t));
+    XCTAssertEqual (mp4p_stsz_atomdata_read (dataread, buffer, sizeof (buffer)), 0);
+    XCTAssertEqual (dataread->sample_size, 0x0102);
+    XCTAssertEqual (dataread->number_of_entries, 0x80000003);
+    XCTAssert (dataread->entries == NULL);
+
+    XCTAssertEqual (mp4p_stsz_atomdata_write (dataread, NULL, 0), sizeof (bytes));
+    memset (buffer, 0xff, sizeof (buffer));
+    XCTAssertEqual (mp4p_stsz_atomdata_write (dataread, buffer, sizeof (buffer)), sizeof (bytes));
+    XCTAssert (!memcmp (buffer, bytes, sizeof (bytes)));
 
     mp4p_stsz_atomdata_free (dataread);
 }

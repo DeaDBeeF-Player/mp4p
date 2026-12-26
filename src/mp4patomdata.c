@@ -413,7 +413,12 @@ mp4p_stsz_atomdata_read (mp4p_stsz_t *atom_data, uint8_t *buffer, size_t buffer_
 
     atom_data->sample_size = READ_UINT32();
     atom_data->number_of_entries = READ_UINT32();
-    if (buffer_size < atom_data->number_of_entries * 4) {
+    if (atom_data->sample_size) {
+        // all samples have this size, and there is no table
+        atom_data->entries = NULL;
+        return 0;
+    }
+    if (buffer_size / 4 < atom_data->number_of_entries) {
         atom_data->number_of_entries = (uint32_t)(buffer_size / 4);
     }
     if (atom_data->number_of_entries) {
@@ -428,15 +433,16 @@ mp4p_stsz_atomdata_read (mp4p_stsz_t *atom_data, uint8_t *buffer, size_t buffer_
 
 size_t
 mp4p_stsz_atomdata_write (mp4p_stsz_t *atom_data, uint8_t *buffer, size_t buffer_size) {
+    uint32_t table_size = atom_data->sample_size ? 0 : atom_data->number_of_entries;
     if (!buffer) {
-        return 12 + atom_data->number_of_entries * 4;
+        return 12 + table_size * 4;
     }
     uint8_t *origin = buffer;
     WRITE_COMMON_HEADER();
 
     WRITE_UINT32(atom_data->sample_size);
     WRITE_UINT32(atom_data->number_of_entries);
-    for (uint32_t i = 0; i < atom_data->number_of_entries; i++) {
+    for (uint32_t i = 0; i < table_size; i++) {
         WRITE_UINT32(atom_data->entries[i].sample_size);
     }
 

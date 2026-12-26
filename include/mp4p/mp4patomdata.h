@@ -121,9 +121,9 @@ typedef struct {
 
 typedef struct {
     mp4p_common_header_t ch;
-    uint32_t sample_size;
-    uint32_t number_of_entries;
-    mp4p_stsz_entry_t *entries;
+    uint32_t sample_size; // of all samples, or 0 if they have different sizes
+    uint32_t number_of_entries; // the number of samples
+    mp4p_stsz_entry_t *entries; // NULL if all samples have the same size
 } mp4p_stsz_t;
 
 typedef struct {

@@ -499,4 +499,28 @@ _description (mp4p_atom_t *atoms) {
     }
 }
 
+#pragma mark - Samples of one size
+
+- (void)test_open_samplesOfOneSize_areFoundAndWrittenBack {
+    const uint8_t stsz_bytes[] = { 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0, 3 };
+    const uint8_t stsc_bytes[] = { 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 1 };
+    const uint8_t stco_bytes[] = { 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0 };
+    NSData *file = _atom ("stbl", _join (@[
+        _atom ("stsz", [NSData dataWithBytes:stsz_bytes length:sizeof (stsz_bytes)]),
+        _atom ("stsc", [NSData dataWithBytes:stsc_bytes length:sizeof (stsc_bytes)]),
+        _atom ("stco", [NSData dataWithBytes:stco_bytes length:sizeof (stco_bytes)]),
+    ]));
+    mp4p_atom_t *stbl = _open (file);
+    mp4p_stsz_t *stsz = mp4p_atom_find (stbl, "stbl/stsz")->data;
+    XCTAssertEqual (stsz->number_of_entries, 3);
+    XCTAssertEqual (mp4p_sample_size (stbl, 2), 100);
+    XCTAssertEqual (mp4p_sample_offset (stbl, 2), 256 + 200);
+
+    mp4p_atom_update_size (stbl);
+    NSMutableData *written = [NSMutableData dataWithLength:stbl->size];
+    XCTAssertEqual (mp4p_atom_to_buffer (stbl, written.mutableBytes, stbl->size), stbl->size);
+    XCTAssertEqualObjects (written, file);
+    mp4p_atom_free_list (stbl);
+}
+
 @end
